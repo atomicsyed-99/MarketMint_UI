@@ -19,6 +19,8 @@ export type AgentUtilityEvent = {
   steps?: UtilityStep[];
   duration_ms?: number;
   error?: string;
+  /** Set by async tools (e.g. ugcVideoRender) so the FE can poll the background job. */
+  jobId?: string;
 };
 
 export type ImageEvent = {
@@ -49,6 +51,72 @@ export type SuggestionItem = {
   prompt: string;
 };
 
+/** UGC pipeline: one storyboard script beat (Hook→Problem→Solution→USP→CTA). */
+export type UgcBeat = {
+  beat: string;
+  type: "aroll" | "broll";
+  duration_sec: number;
+  vo_text: string;
+  callout?: string;
+  motion_prompt?: string;
+};
+
+export type UgcStoryboardVariant = {
+  variant: number;
+  title: string;
+  hook_style: string;
+  duration_sec: number;
+  ratio?: string;
+  tone?: string;
+  voice?: { gender?: string; accent?: string; age?: string; speed?: number };
+  beats: UgcBeat[];
+};
+
+/** `data-ugc-storyboards` — stage 1: the side-by-side storyboard picker. */
+export type UgcStoryboardsEvent = {
+  id: string;
+  storyboard_set_key: string;
+  product?: string;
+  /** "pick" = fresh set of 3; "revised" = a single updated variant. */
+  mode?: "pick" | "revised";
+  variants: UgcStoryboardVariant[];
+};
+
+export type UgcShot = {
+  ref_id: string;
+  role: string;
+  prompt?: string;
+  url?: string;
+  status: "completed" | "failed";
+};
+
+/** `data-ugc-shots` — stage 2: the rendered shot grid awaiting approval. */
+export type UgcShotsEvent = {
+  id: string;
+  storyboard_set_key: string;
+  variant: number;
+  title?: string;
+  shots: UgcShot[];
+};
+
+/**
+ * `data-ugc-render-complete` — posted when an async UGC render finishes. Carries the
+ * finished video plus the context the save-to-Cast / edit buttons need. `presenterUnsaved`
+ * is false when the render reused a saved Cast creator (so we skip the "save" offer).
+ */
+export type UgcRenderCompleteEvent = {
+  id: string;
+  videoId: string;
+  videoUrl: string;
+  label?: string;
+  aspectRatio?: string;
+  jobId: string;
+  storyboardSetKey?: string;
+  variant?: number;
+  presenterUnsaved: boolean;
+  presenterName?: string;
+};
+
 /** A rendered part in a message */
 export type Part =
   | { type: "text"; text: string }
@@ -58,6 +126,9 @@ export type Part =
   | { type: "artifact"; data: ArtifactEvent }
   | { type: "agent-utility"; data: AgentUtilityEvent }
   | { type: "suggestions"; items: SuggestionItem[] }
+  | { type: "ugc-storyboards"; data: UgcStoryboardsEvent }
+  | { type: "ugc-shots"; data: UgcShotsEvent }
+  | { type: "ugc-render-complete"; data: UgcRenderCompleteEvent }
   | { type: "error"; message: string };
 
 export type Message = {
