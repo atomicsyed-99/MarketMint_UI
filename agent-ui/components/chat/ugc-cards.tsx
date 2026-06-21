@@ -178,15 +178,18 @@ export function UgcShotGrid({ data }: { data: UgcShotsEvent }) {
 
 /**
  * Render-complete card (Aria's voice). Posted right after an async UGC render's finished
- * video, it offers the follow-up actions: save the presenter to the Cast (only when they're
- * not already a saved creator) and request edits (freeform for now; structured edit buttons
- * come later). It deliberately does NOT render the video itself — the video arrives as its
- * own `video` content part just above this card, so rendering it here would duplicate it.
+ * video, it offers follow-up actions: save the presenter to the Cast (only when they're not
+ * already a saved creator) and structured edits — redo a specific shot, change the voice, or
+ * freeform. It deliberately does NOT render the video itself — the video arrives as its own
+ * `video` content part just above this card, so rendering it here would duplicate it.
  */
 export function UgcRenderComplete({ data }: { data: UgcRenderCompleteEvent }) {
   const [name, setName] = useState(data.presenterName ?? "");
   const [saved, setSaved] = useState(false);
+  const [editsOpen, setEditsOpen] = useState(false);
+  const [submitted, setSubmitted] = useState<string | null>(null);
   const canSave = data.presenterUnsaved && !!data.storyboardSetKey && data.variant != null;
+  const beats = data.beats ?? [];
 
   const handleSave = () => {
     const trimmed = name.trim();
@@ -198,6 +201,28 @@ export function UgcRenderComplete({ data }: { data: UgcRenderCompleteEvent }) {
       name: trimmed,
     });
     setSaved(true);
+  };
+
+  // Deterministic per-shot redo. jobId pins the exact render so the edit can't drift to a
+  // different video (the backend also resolves the latest compose job as a fallback).
+  const redoBeat = (beat: string) => {
+    sendUgcAction(`Redo the ${BEAT_LABEL[beat] ?? beat} shot.`, {
+      action: "ugc_edit_video",
+      job_id: data.jobId,
+      beat,
+    });
+    setSubmitted(`Re-rendering the ${BEAT_LABEL[beat] ?? beat} shot…`);
+  };
+
+  // Voice change is freeform: the user describes the voice they want; Cleo resolves it to a
+  // voice id and calls ugcVideoEdit. (No fixed voice catalog is exposed to the FE.)
+  const changeVoice = () => {
+    window.dispatchEvent(
+      new CustomEvent("ugc-action", {
+        detail: { text: "Change the voice on this video — let me describe what I want." },
+      }),
+    );
+    setSubmitted("Tell me the voice you'd like and I'll re-render.");
   };
 
   return (
@@ -240,20 +265,64 @@ export function UgcRenderComplete({ data }: { data: UgcRenderCompleteEvent }) {
         </p>
       )}
 
-      {/* Phase A: freeform edits — just drop into a normal turn (no hidden action; Cleo
-          auto-resolves the latest storyboard set). Phase B adds structured edit buttons. */}
-      <button
-        onClick={() =>
-          window.dispatchEvent(
-            new CustomEvent("ugc-action", {
-              detail: { text: "I'd like to make some edits to this video." },
-            }),
-          )
-        }
-        className="text-xs font-medium text-gray-500 dark:text-neutral-400 hover:text-gray-700 dark:hover:text-neutral-200 transition-colors"
-      >
-        Request edits →
-      </button>
+      {submitted ? (
+        <p className="text-xs text-blue-600 dark:text-blue-400">{submitted}</p>
+      ) : !editsOpen ? (
+        <button
+          onClick={() => setEditsOpen(true)}
+          className="text-xs font-medium text-gray-500 dark:text-neutral-400 hover:text-gray-700 dark:hover:text-neutral-200 transition-colors"
+        >
+          Make edits →
+        </button>
+      ) : (
+        <div className="rounded-xl border border-gray-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-3 space-y-2.5">
+          <p className="text-xs text-gray-500 dark:text-neutral-400">
+            Edit without redoing the whole video — only the part you change is re-rendered.
+          </p>
+          {beats.length > 0 && (
+            <div className="space-y-1.5">
+              <p className="text-[10px] font-semibold text-gray-400 dark:text-neutral-500 uppercase tracking-wider">
+                Redo a shot
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {beats.map((b, i) => (
+                  <button
+                    key={`${b.beat}-${i}`}
+                    onClick={() => redoBeat(b.beat)}
+                    className="text-xs rounded-full border border-gray-200 dark:border-neutral-700 px-3 py-1.5 hover:bg-gray-50 dark:hover:bg-neutral-800 text-gray-600 dark:text-neutral-300 transition-colors"
+                  >
+                    {BEAT_LABEL[b.beat] ?? b.beat}
+                    <span className="text-gray-300 dark:text-neutral-600 ml-1">
+                      {b.type === "aroll" ? "· on-camera" : "· B-roll"}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="flex items-center gap-3 pt-1">
+            <button
+              onClick={changeVoice}
+              className="text-xs font-medium rounded-lg px-3 py-1.5 border border-gray-200 dark:border-neutral-700 hover:bg-gray-50 dark:hover:bg-neutral-800 text-gray-600 dark:text-neutral-300 transition-colors"
+            >
+              Change the voice
+            </button>
+            <button
+              onClick={() => {
+                window.dispatchEvent(
+                  new CustomEvent("ugc-action", {
+                    detail: { text: "I'd like to make some other edits to this video." },
+                  }),
+                );
+                setSubmitted("Tell me what you'd like to change.");
+              }}
+              className="text-xs font-medium text-gray-500 dark:text-neutral-400 hover:text-gray-700 dark:hover:text-neutral-200 transition-colors"
+            >
+              Something else →
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

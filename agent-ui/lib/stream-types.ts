@@ -115,6 +115,8 @@ export type UgcRenderCompleteEvent = {
   variant?: number;
   presenterUnsaved: boolean;
   presenterName?: string;
+  /** Beats of the rendered video — powers the per-shot "redo" edit buttons. */
+  beats?: { beat: string; type: "aroll" | "broll" }[];
 };
 
 /** A rendered part in a message */
