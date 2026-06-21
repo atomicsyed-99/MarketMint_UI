@@ -133,9 +133,30 @@ export type Part =
   | { type: "ugc-render-complete"; data: UgcRenderCompleteEvent }
   | { type: "error"; message: string };
 
+/**
+ * An image staged in the upload sheet and attached to a chat turn. `kind:"upload"`
+ * items become real chat attachments (sent as {url, tag}); `kind:"cast"` items are a
+ * saved creator pick that rides as a text directive instead of a re-uploaded image.
+ */
+export type StagedAsset = {
+  kind: "upload" | "cast";
+  role: "model" | "product";
+  url: string;
+  name: string;
+  tag?: "model_image" | "product_image";
+};
+
 export type Message = {
   id: string;
   role: "user" | "assistant";
   parts: Part[];
   createdAt: Date;
+  /** Model/asset images shown as chips/thumbnails on a user turn. */
+  attachments?: StagedAsset[];
+};
+
+/** Options carried alongside a sent message (hidden UGC payloads, staged assets). */
+export type SendOpts = {
+  hidden?: Record<string, unknown>;
+  assets?: StagedAsset[];
 };

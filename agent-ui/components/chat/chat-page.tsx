@@ -3,7 +3,7 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { v4 as uuidv4 } from "uuid";
 import { BACKEND_URL, fetchChatMessages, fetchHeygenJob } from "@/lib/api";
-import type { Message, Part, AgentUtilityEvent, ImageEvent, VideoEvent, ArtifactEvent, SuggestionItem, UgcStoryboardsEvent, UgcShotsEvent, UgcRenderCompleteEvent } from "@/lib/stream-types";
+import type { Message, Part, SendOpts, AgentUtilityEvent, ImageEvent, VideoEvent, ArtifactEvent, SuggestionItem, UgcStoryboardsEvent, UgcShotsEvent, UgcRenderCompleteEvent } from "@/lib/stream-types";
 import MessageList from "./message-list";
 import ChatInput from "./chat-input";
 import Header from "./header";
@@ -145,22 +145,36 @@ export default function ChatPage({ chatId }: { chatId: string }) {
     );
   }, []);
 
-  const sendMessage = useCallback(async (userText: string, files?: File[], opts?: { hidden?: Record<string, unknown> }) => {
-    if (!userText.trim() && !files?.length) return;
+  const sendMessage = useCallback(async (userText: string, opts?: SendOpts) => {
+    const assets = opts?.assets ?? [];
+    if (!userText.trim() && assets.length === 0) return;
     const userMsgId = uuidv4();
     const assistantMsgId = uuidv4();
 
-    // The visible bubble shows only userText; the hidden payload travels in the
-    // message content as a <hidden> JSON block the agents act on (UGC buttons).
+    // Uploaded images ride as tagged chat attachments; a Cast pick isn't re-uploaded —
+    // it travels as a text directive (the same phrasing that works when typed by hand),
+    // so the agent resolves the saved creator by name.
+    const uploadAttachments = assets
+      .filter((a) => a.kind === "upload")
+      .map((a) => ({ url: a.url, tag: a.tag }));
+    const castDirective = assets
+      .filter((a) => a.kind === "cast" && a.role === "model")
+      .map((a) => `Use ${a.name} as the model/presenter.`)
+      .join(" ");
+
+    // The visible bubble shows only userText (+ chips); the directive and any hidden
+    // payload travel in the wire content the agents read.
+    const baseText = [userText, castDirective].filter(Boolean).join("\n\n");
     const wireContent = opts?.hidden
-      ? `${userText}\n\n<hidden>${JSON.stringify(opts.hidden)}</hidden>`
-      : userText;
+      ? `${baseText}\n\n<hidden>${JSON.stringify(opts.hidden)}</hidden>`
+      : baseText;
 
     const userMsg: Message = {
       id: userMsgId,
       role: "user",
-      parts: [{ type: "text", text: userText }],
+      parts: userText.trim() ? [{ type: "text", text: userText }] : [],
       createdAt: new Date(),
+      attachments: assets.length ? assets : undefined,
     };
 
     const assistantMsg: Message = {
@@ -186,6 +200,7 @@ export default function ChatPage({ chatId }: { chatId: string }) {
         body: JSON.stringify({
           chat_id: chatId,
           messages: [{ role: "user", content: wireContent }],
+          attachments: uploadAttachments.length ? uploadAttachments : undefined,
           version: "v3",
         }),
         signal: ctrl.signal,
@@ -373,7 +388,7 @@ export default function ChatPage({ chatId }: { chatId: string }) {
     const handler = (e: Event) => {
       const detail = (e as CustomEvent<{ text: string; hidden?: Record<string, unknown> }>).detail;
       if (!detail?.text) return;
-      sendMessage(detail.text, undefined, { hidden: detail.hidden });
+      sendMessage(detail.text, { hidden: detail.hidden });
     };
     window.addEventListener("ugc-action", handler);
     return () => window.removeEventListener("ugc-action", handler);

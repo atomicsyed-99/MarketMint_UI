@@ -1,8 +1,53 @@
-import type { Message, Part, UgcStoryboardsEvent, UgcShotsEvent, UgcRenderCompleteEvent } from "@/lib/stream-types";
+import type { Message, Part, StagedAsset, UgcStoryboardsEvent, UgcShotsEvent, UgcRenderCompleteEvent } from "@/lib/stream-types";
 
 const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL ?? "http://localhost:4111";
 
 export { BACKEND_URL };
+
+/** A saved UGC creator (the "Cast") shown in the upload sheet's model picker. */
+export type CastMember = {
+  id: string;
+  name: string;
+  faceReferenceUrl?: string;
+  gender?: string;
+  accent?: string;
+  age?: string;
+};
+
+/** Load the workspace's saved Cast creators for the model picker. */
+export async function fetchCast(): Promise<CastMember[]> {
+  try {
+    const res = await fetch(`${BACKEND_URL}/cowork/v3/cast`);
+    if (!res.ok) return [];
+    const json = await res.json();
+    return (json.creators ?? []) as CastMember[];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Upload a single model/asset image and get back a fetchable URL the chat turn
+ * can attach. `role` is advisory metadata for the backend; the authoritative
+ * model/product tag is set when the attachment is sent with the message.
+ */
+export async function uploadAsset(
+  file: File,
+  role: "model" | "product",
+): Promise<{ url: string; key: string; contentType: string }> {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("role", role);
+  const res = await fetch(`${BACKEND_URL}/cowork/v3/upload`, {
+    method: "POST",
+    body: form,
+  });
+  if (!res.ok) {
+    const msg = await res.text().catch(() => "Upload failed");
+    throw new Error(msg || "Upload failed");
+  }
+  return (await res.json()) as { url: string; key: string; contentType: string };
+}
 
 export type ChatSummary = {
   id: string;
@@ -84,6 +129,36 @@ function partsFromContent(content: unknown): Part[] {
   return parts;
 }
 
+/** Map a persisted message's attachments into displayable staged assets. */
+function stagedAssetsFromRow(raw: unknown): StagedAsset[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const assets: StagedAsset[] = [];
+  for (const a of raw) {
+    if (!a || typeof a !== "object") continue;
+    const rec = a as Record<string, unknown>;
+    const url = typeof rec.url === "string" ? rec.url : "";
+    if (!url) continue;
+    const tag = typeof rec.tag === "string" ? rec.tag : "";
+    const role: "model" | "product" = /model|person|face|portrait/i.test(tag)
+      ? "model"
+      : "product";
+    let name = "";
+    try {
+      name = decodeURIComponent(new URL(url).pathname.split("/").pop() || "");
+    } catch {
+      name = url.split("/").pop() || "";
+    }
+    assets.push({
+      kind: "upload",
+      role,
+      url,
+      name: name || (role === "model" ? "model" : "asset"),
+      tag: role === "model" ? "model_image" : "product_image",
+    });
+  }
+  return assets.length ? assets : undefined;
+}
+
 export type HeygenJobStatus = {
   id: string;
   chat_id: string;
@@ -121,8 +196,9 @@ export async function fetchChatMessages(chatId: string): Promise<Message[]> {
         role: m.role === "ai" ? ("assistant" as const) : ("user" as const),
         parts: partsFromContent(m.content),
         createdAt: m.created_at ? new Date(m.created_at as string) : new Date(),
+        attachments: stagedAssetsFromRow(m.attachments),
       }))
-      .filter((m) => m.parts.length > 0);
+      .filter((m) => m.parts.length > 0 || (m.attachments?.length ?? 0) > 0);
   } catch {
     return [];
   }
